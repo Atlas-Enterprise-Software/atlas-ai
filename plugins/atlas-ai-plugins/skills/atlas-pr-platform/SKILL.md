@@ -1,7 +1,7 @@
 ---
 name: atlas-pr-platform
 description: "Use this skill whenever the user wants to create a PR, open a pull request, update an existing one, review branch differences, read or answer review comments, or prepare code for review in a repository hosted on any platform. Trigger this skill when someone mentions 'PR', 'pull request', 'hacer PR', 'crea una PR', 'subir cambios', 'review my changes', 'merge to main', 'los comentarios de la PR', or asks to link a PBI, work item, or issue to their branch. Also trigger when the user finishes implementing a feature or fix and their next logical step is getting it reviewed or merged — even if they don't say 'pull request' explicitly."
-version: 2.0.2
+version: 2.1.0
 ---
 
 # atlas-pr-platform
@@ -84,6 +84,10 @@ Every adapter implements these. Names are contract-level; the adapter maps each 
 | `LIST_THREADS` | repo ids, PR id | review threads: thread id, file, line, status, whether it is a review thread or a platform-generated entry, and the **full ordered comment list** — author and timestamp on every comment |
 | `REPLY_TO_THREAD` | repo ids, PR id, thread id, text | confirmation |
 | `RESOLVE_THREAD` | repo ids, PR id, thread id | confirmation |
+| `ATTACH_FILE` | repo ids, PR id, local file | a URL that renders (images, GIFs) or downloads (video, other) when referenced from the PR's Markdown |
+| `CREATE_COMMENT` | repo ids, PR id, Markdown text | comment / thread id |
+
+`ATTACH_FILE` and `CREATE_COMMENT` exist for evidence (`atlas-pr-e2e-test`): attachments referenced from the description or a comment, and a PR-level comment when the description cannot hold it. Both publish to the PR, so callers need the user's go first: for `/test-pr`, running the command is that go (it posts only the evidence the run produced, and `--no-publish` opts out).
 
 `LIST_THREADS` must return every comment in each thread, in order — not just the first. The comment sequence is what makes [round detection](#round-detection) possible, and a thread flattened to its opening comment loses the entire review conversation.
 

@@ -1,0 +1,42 @@
+// Template for one case of .test-pr/cases.json. Copy to specs/<nn>-<slug>.spec.ts.
+// The test title must start with the case id ("#1 …"): it names the results file and replaces
+// the planned case in the evidence.
+// Captions are shown in the video and the GIF: write them in the language of the user and the UI.
+import { test, expect, ensureSignedIn } from '../fixtures';
+
+const UI_URL = process.env.TEST_PR_UI_URL!; // resolved during discovery
+const API_URL = process.env.TEST_PR_API_URL; // for http/downstream checks, if any
+
+// Tag @parallel only when the case cannot affect another one running at the same time: it only reads, or it
+// only touches records it creates itself with a unique marker. Anything shared stays @serial (no tag).
+test('#1 <case title from cases.json>', { tag: '@serial' }, async ({ page, evidence, request }) => {
+  await evidence.step('Open <screen>', async () => {
+    await ensureSignedIn(page, `${UI_URL}/<route>`, (p) => p.getByRole('navigation'));
+  });
+
+  const button = page.getByRole('button', { name: '<label>' });
+  await evidence.step('<user action>', async () => {
+    await button.click();
+  }, { mark: { target: button, label: '<what this does>' } });
+
+  // On screen, pointing at what changed
+  const result = page.getByText('<expected text>');
+  await evidence.check('<what the user sees>', 'screen', async () => {
+    await expect(result).toBeVisible();
+  }, { mark: [{ target: result, label: 'was «X» → now «Y»' }] });
+
+  // HTTP answer of the call the UI made (start waitForResponse before the action)
+  // const response = await page.waitForResponse((r) => r.url().includes('/<endpoint>'));
+  // await evidence.check('<endpoint> answers 200', 'http', async () => {
+  //   expect(response.status()).toBe(200);
+  //   return { status: response.status() };
+  // });
+
+  // Downstream, after the chain settles (events, write-backs): poll, never sleep blindly
+  // await evidence.check('<effect in the downstream system>', 'downstream', async () => {
+  //   await expect.poll(async () => (await request.get(`${API_URL}/<resource>`)).json(),
+  //     { timeout: 5 * 60_000, intervals: [5_000] }).toMatchObject({ /* … */ });
+  // });
+
+  // evidence.note('createdRecordId', '<id>');
+});

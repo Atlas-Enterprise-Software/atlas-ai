@@ -35,8 +35,32 @@ Branch refs: **fully qualified** — `refs/heads/<branch>`.
 | `LIST_THREADS` | `repo_list_pull_request_threads` with `status: "Active"` — it already embeds every comment with `author.uniqueName` and `publishedDate`, so one call is usually enough. Then resolve citations (see below), which needs a second unfiltered call. Only fall back to `repo_list_pull_request_thread_comments` for a thread whose comment list looks truncated | not supported — use MCP |
 | `REPLY_TO_THREAD` | `repo_reply_to_comment` | not supported — use MCP |
 | `RESOLVE_THREAD` | `repo_update_pull_request_thread` (status `fixed`) | not supported — use MCP |
+| `ATTACH_FILE` | not exposed by the MCP server — use the REST call below | REST call below (`az` only supplies the token) |
+| `CREATE_COMMENT` | `repo_pull_request_thread_write` (action `create`, no file context, status `Closed` for an informational post) | `az devops invoke --area git --resource pullRequestThreads --route-parameters project=<p> repositoryId=<r> pullRequestId=<id> --http-method POST --in-file thread.json` |
 
 Thread operations require MCP. On the CLI fallback, report them as unavailable rather than approximating them with a PR-level comment.
+
+## Attachments and description limit
+
+`ATTACH_FILE` is a REST call on both transports — the MCP server has no attachment tool:
+
+```bash
+# The organization's own tenant, from the header Azure DevOps sends with any answer: `az` may be signed in
+# to another tenant, and a token from it gets a sign-in page (HTTP 203, HTML) instead of JSON.
+TENANT=$(curl -sI "https://dev.azure.com/<org>/_apis/connectionData" | grep -i '^x-vss-resourcetenant' | tr -d '\r' | awk '{print $2}')
+# 499b84ac-1321-427f-aa17-267ca6975798 is Azure DevOps' fixed, public application id: "a token for Azure DevOps".
+TOKEN=$(az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --tenant "$TENANT" --query accessToken -o tsv)
+curl -sS -X POST   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/octet-stream"   --data-binary "@<file>"   "https://dev.azure.com/<org>/<project>/_apis/git/repositories/<repo>/pullRequests/<prId>/attachments/<fileName>?api-version=7.1"
+```
+
+- `<project>` and `<repo>` URL-encoded (`My%20Project` for a project named "My Project"). The `fileName` must be unique within the PR: an existing name answers `409` — prefix it (`testpr-<yyyyMMddHHmm>-<file>`).
+- The answer's `url` is what the Markdown references. Images and GIFs render inline (`![alt](url)`); an `.mp4` is a download link (`[video](url)`), never an inline player. Azure DevOps refuses `.webm` attachments: convert to MP4 first.
+- Works on completed PRs too.
+- `az account get-access-token --tenant` fails with "run az login" when the user never signed in to that tenant: ask them to run `az login --tenant <TENANT>` once.
+
+**Description limit: 4000 characters.** `UPDATE_PR` with a longer description is rejected. When a section added to an existing description would exceed it, keep the description under the limit and move the long part to `CREATE_COMMENT`.
+
+A **completed or abandoned** PR keeps its description read-only in practice (the merge commit already carries it): post evidence there with `CREATE_COMMENT` only.
 
 ## Thread filtering
 

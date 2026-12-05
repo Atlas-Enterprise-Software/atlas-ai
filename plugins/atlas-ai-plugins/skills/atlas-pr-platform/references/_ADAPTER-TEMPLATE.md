@@ -60,6 +60,8 @@ One row per contract operation, mapped to real tools. Mark **unsupported** where
 | `LIST_THREADS` | | |
 | `REPLY_TO_THREAD` | | |
 | `RESOLVE_THREAD` | | |
+| `ATTACH_FILE` | | |
+| `CREATE_COMMENT` | | |
 
 Say which operations require which transport. If thread operations need one specific API surface (a GraphQL endpoint, a specific MCP server), say so and say what to do on the other transport.
 

@@ -86,7 +86,7 @@ by hand. See [Updating the diagram engine](#updating-the-diagram-engine).
 
 | Plugin | Version | Description |
 |--------|---------|-------------|
-| `atlas-ai-plugins` | 2.3.0 | Skills, agents, commands, and hooks for the Atlas Development team |
+| `atlas-ai-plugins` | 2.5.0 | Skills, agents, commands, and hooks for the Atlas Development team |
 
 ### Skills included
 
@@ -102,6 +102,7 @@ by hand. See [Updating the diagram engine](#updating-the-diagram-engine).
 | `atlas-blazor-side-panel-editor` | Generates an Azure DevOps backlog for adding create/edit/delete via a lateral side panel editor |
 | `atlas-blazor-new-component` | Generates an Azure DevOps backlog for adding a new reusable Blazor component (with or without backend data) |
 | `atlas-blazor-new-module` | Generates an Azure DevOps backlog for scaffolding a complete new Blazor feature module from scratch |
+| `atlas-pr-e2e-test` | Tests a PR for real and leaves the evidence on it: runs the PR's code locally or in DEV, finds on its own the chain of services from the changed component up to the UI, writes the test cases, drives each one with Playwright and posts the cases with their results, a GIF per case, the videos and screenshots to the PR (description, or a comment when it does not fit). Always ends with a result: what cannot run is reported as blocked or not run, with why. For APIs it also lists the OpenAPI contract changes. For .NET services on Azure: APIs and BFFs (through their Swagger UI), Blazor or SPA front ends, Azure Functions including Durable. Uses `@playwright/test`, Azurite and ffmpeg when present |
 | `atlas-diagram-artifact` | Renders validated architecture, workflow, sequence, data-flow and lifecycle diagrams, published as an interactive Claude Artifact with an editable `.drawio` export and verified links from each component to its source code. Renders with a bundled [archify](https://github.com/tt-a1i/archify) engine — nothing extra to install |
 
 ### Agents included
@@ -124,6 +125,7 @@ The main conversation walks the stages: each command is a short sequence it driv
 |---------|------|
 | `/ship <request>` | `planner` → `coder` → `tester` → `reviewer`, in order. Each stage's handoff file under `.ship/` is confirmed to exist before the next one starts. The spec's OPEN QUESTIONS stop the run and come to you; so do failing tests |
 | `/address-pr` | `pr-feedback` and stop. It reads the unresolved threads and writes the fix list to `.ship/pr-feedback.md`; **you** decide what gets fixed, and the fixes happen in the conversation. Answering a review isn't implementing a request, so it stays a separate command rather than a `/ship` flag |
+| `/test-pr [dev\|local] [url] [--no-publish] [your own words]` | `atlas-pr-e2e-test`. `/test-pr dev` or `/test-pr local` on the session's PR is enough (more cases or an end-to-end test: ask for them in your own words): it classifies the component (API, BFF, middleware, UI), applies that type's defaults, writes the cases, runs and records them, and posts the evidence to the PR. Asks only before a shared DEV change (such as deploying the branch), which it restores at the end, pass or fail |
 
 Two guarantees are worth stating plainly, because they are the ones that cost something if they slip:
 
@@ -137,7 +139,7 @@ Nothing in the plugin hardcodes a hosting platform. Platform knowledge lives in 
 ```
 agents/            planner, coder, tester, reviewer                 ← pure git, no platform at all
                    pr-feedback                                      ← calls the contract, knows no API
-commands/          /ship, /address-pr, /raise-pr                    ← know only the contract
+commands/          /ship, /address-pr, /raise-pr, /test-pr          ← know only the contract
 skills/atlas-pr-platform/
   SKILL.md         platform detection, transport selection, the contract,
                    and every platform-independent step (change-type inference,
@@ -146,7 +148,7 @@ skills/atlas-pr-platform/
                    _ADAPTER-TEMPLATE.md                             ← the form for adding the next one
 ```
 
-The contract is 9 operations: `RESOLVE_REPO`, `RESOLVE_IDENTITY`, `FIND_OPEN_PR`, `CREATE_PR`, `UPDATE_PR`, `LINK_WORK_ITEM`, `LIST_THREADS`, `REPLY_TO_THREAD`, `RESOLVE_THREAD`. An adapter maps each to real tools, and may mark one **unsupported** — either skipped and reported, or served by a substitute the adapter documents, with the difference reported. What no caller may do is improvise a lookalike the adapter didn't name.
+The contract is 11 operations: `RESOLVE_REPO`, `RESOLVE_IDENTITY`, `FIND_OPEN_PR`, `CREATE_PR`, `UPDATE_PR`, `LINK_WORK_ITEM`, `LIST_THREADS`, `REPLY_TO_THREAD`, `RESOLVE_THREAD`, `ATTACH_FILE`, `CREATE_COMMENT`. An adapter maps each to real tools, and may mark one **unsupported** — either skipped and reported, or served by a substitute the adapter documents, with the difference reported. What no caller may do is improvise a lookalike the adapter didn't name.
 
 | Platform | Hosts | Transports (MCP preferred, CLI fallback) | Status |
 |----------|-------|------------------------------------------|--------|
@@ -177,6 +179,7 @@ The template is organized around the things platforms genuinely disagree about, 
 | `/address-pr` | Turns the review comments on the current branch's open PR into a fix list — triage only, the fixes are yours |
 | `/raise-pr` | Opens or updates a PR on any supported platform via the `atlas-pr-platform` skill — never commits |
 | `/setup-pipelines [reference repo]` | Creates the PR/CI/CD pipeline definitions from the repo's YAML files and applies the standard `main` branch policies via the `atlas-pipelines-setup` skill — never commits |
+| `/test-pr [dev\|local] [url] [--no-publish] [your own words]` | Tests a PR for real via the `atlas-pr-e2e-test` skill — locally or in DEV, the PR's component on its own (end to end when asked) — and posts the test cases, their results and the recordings to the PR. Never commits |
 
 ### Upgrading to 2.0.0 (breaking)
 
@@ -280,11 +283,16 @@ ATLAS.AI.MARKETPLACE/
 │       │   └── plugin.json               # Plugin manifest (Claude Code)
 │       ├── plugin.json                   # Plugin manifest (Copilot CLI)
 │       ├── skills/
-│       │   └── atlas-pr-platform/      # Skill: PR workflow + one adapter per platform
-│       │       ├── SKILL.md            # Platform-independent workflow + operation contract
-│       │       └── references/         # azure-devops.md + _ADAPTER-TEMPLATE.md
+│       │   ├── atlas-pr-platform/      # Skill: PR workflow + one adapter per platform
+│       │   │   ├── SKILL.md            # Platform-independent workflow + operation contract
+│       │   │   └── references/         # azure-devops.md + _ADAPTER-TEMPLATE.md
+│       │   └── atlas-pr-e2e-test/      # Skill behind /test-pr
+│       │       ├── SKILL.md            # Workflow and safety rules
+│       │       ├── references/         # topology discovery, environments, recording
+│       │       ├── assets/playwright/  # Playwright project template, fixtures and helpers
+│       │       └── bin/                # pr-context, api-run, func-profile, setup, ffmpeg, local, azure-access, appinsights-query, openapi-probe, openapi-diff, build-evidence, publish-evidence
 │       ├── agents/                       # Custom subagents (planner, coder, tester, reviewer, pr-feedback)
-│       ├── commands/                     # Slash commands (/ship, /address-pr, /raise-pr)
+│       ├── commands/                     # Slash commands (/ship, /address-pr, /raise-pr, /setup-pipelines, /test-pr)
 │       └── hooks/                        # Lifecycle hooks (future)
 └── README.md
 ```

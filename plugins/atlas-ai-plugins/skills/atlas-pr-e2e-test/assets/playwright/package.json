@@ -1,0 +1,14 @@
+{
+  "name": "test-pr-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "explore": "playwright test --project=explore --headed",
+    "record": "playwright test --project=record",
+    "report": "playwright test --project=report"
+  },
+  "devDependencies": {
+    "@azure/storage-queue": "^12.20.0",
+    "@playwright/test": "1.65.1"
+  }
+}
