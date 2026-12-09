@@ -3,20 +3,36 @@
 // for `--dev`), never assumed: its functions and triggers, queue/topic names, connections, port,
 // whether it is Durable, and the "events" block for run.json.
 //
+// For a local run it also gives what starts the app as it is: the machine's Core Tools, checked against
+// its .NET version (func-tools.mjs: never installs, says how to update), the settings that send Durable lifecycle
+// notifications to a local sink instead of a dead address or the DEV topic, and the local.mjs commands.
+//
 //   node func-profile.mjs <repo dir> [--dev <function app name>] [--out .test-pr/func.json]
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { arm, findResource } from './azure-lib.mjs';
+import { findFunc } from './func-tools.mjs';
 
 const args = process.argv.slice(2);
 const opt = (k) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : undefined; };
 const repo = path.resolve(args[0] && !args[0].startsWith('--') ? args[0] : '.');
 const SKIP = /[\\/](bin|obj|node_modules|\.git|\.test-pr[^\\/]*)([\\/]|$)/;
 
+const bin = path.dirname(fileURLToPath(import.meta.url));
+// The run's folder: $TEST_PR_DIR, else the .test-pr the checkout lives in, else the repo's. Every start command
+// exports it, so local.mjs (logs, registry), Azurite and the event spec all agree on it.
+const testPr = process.env.TEST_PR_DIR ? path.resolve(process.env.TEST_PR_DIR)
+  : repo.match(/^(.*[\\/]\.test-pr)(?:[\\/]|$)/)?.[1] ?? path.join(repo, '.test-pr');
+// A fresh Azurite store per profile: no task hub, queue message or orchestration left by an earlier run.
+const azuriteDir = path.join(testPr, 'azurite', new Date().toISOString().replace(/\D/g, '').slice(0, 14));
+
 function walk(dir, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
-    if (SKIP.test(p)) continue;
+    // Relative to the repo: the checkout under test may itself live in .test-pr/ (a worktree).
+    if (SKIP.test(path.sep + path.relative(repo, p))) continue;
     if (e.isDirectory()) walk(p, out); else out.push(p);
   }
   return out;
@@ -37,6 +53,21 @@ function readJson(f) {
   try { return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1')); } catch (error) { warnings.push(`${path.relative(repo, f)} could not be read: ${error.message}`); return null; }
 }
 const warnings = [];
+/** A port free now, for the notification sink. */
+const freePort = () => new Promise((resolve) => {
+  const server = net.createServer().listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); });
+});
+/** The .NET major the project builds for: its csproj, else the nearest Directory.Build.props up to the repo. */
+function dotnetMajor(csproj) {
+  const tfm = (text) => text.match(/<TargetFrameworks?>\s*net(\d+)\.\d/)?.[1];
+  let found = tfm(fs.readFileSync(csproj, 'utf8'));
+  for (let d = path.dirname(csproj); !found; d = path.dirname(d)) {
+    const props = path.join(d, 'Directory.Build.props');
+    if (fs.existsSync(props)) found = tfm(fs.readFileSync(props, 'utf8'));
+    if (path.relative(repo, d) === '' || path.dirname(d) === d) break;
+  }
+  return found ? Number(found) : null;
+}
 
 const files = walk(repo);
 const csFiles = files.filter((f) => f.endsWith('.cs'));
@@ -130,17 +161,59 @@ for (const csproj of projects) {
   app.examples = examples;
 
   // The "events" block for run.json, one per trigger the spec can deliver to.
+  const name = path.basename(dir); // the app's local.mjs name, and so its log
   const local = port ? `http://localhost:${port}` : '<pass --port to func start and use it here>';
   app.events = functions.filter((f) => ['QueueTrigger', 'EventGridTrigger'].includes(f.trigger)).map((f) => ({
     function: f.name,
     events: {
       function: f.name,
       send: f.trigger === 'QueueTrigger' ? { queue: f.source, connection: f.connection } : { eventGridFunction: f.name, app: local },
-      log: 'logs/<the name given to local.mjs start>.log',
+      log: `logs/${name}.log`, // relative to TEST_PR_DIR, as app.start names it
       handled: `Executed 'Functions\\.${f.name}'`,
       ...(durable ? { durable: local } : {}),
     },
   }));
+  // How to start it locally, as it is: Core Tools for its .NET version, Azurite, and the Durable
+  // lifecycle notifications (required by the host when host.json declares them) sent to a local sink.
+  app.dotnet = dotnetMajor(csproj);
+  const func = findFunc({ dotnet: app.dotnet });
+  if (func.error) warnings.push(`${app.project}: ${func.error}`);
+  const env = {};
+  const durableTask = readJson(path.join(dir, 'host.json'))?.extensions?.durableTask;
+  // Storage on Azurite: the host's, the task hub's and the queue triggers'. Names keep their dots;
+  // a ':' becomes '__', which .NET configuration reads back as ':'.
+  const storage = ['AzureWebJobsStorage', durableTask?.storageProvider?.connectionName, durableTask?.storageProvider?.connectionStringName,
+    ...functions.filter((f) => f.trigger === 'QueueTrigger' || f.trigger === 'BlobTrigger').map((f) => f.connectionSetting)];
+  for (const key of new Set(storage.filter(Boolean))) env[key.replace(/:/g, '__')] = 'UseDevelopmentStorage=true';
+  const notify = durableTask?.notifications?.eventGrid;
+  let sink;
+  if (notify) {
+    const sinkPort = await freePort();
+    const sinkUrl = `http://127.0.0.1:${sinkPort}/api/events`;
+    const prefix = 'AzureFunctionsJobHost__extensions__durableTask__notifications__eventGrid__';
+    env[`${prefix}topicEndpoint`] = sinkUrl;
+    env[`${prefix}publishRetryCount`] = '0';
+    const topicSetting = String(notify.topicEndpoint ?? '').match(/^%(.+)%$/)?.[1];
+    if (topicSetting) env[topicSetting] = sinkUrl;
+    if (notify.keySettingName) env[notify.keySettingName] = 'local-sink';
+    sink = `node "${path.join(bin, 'event-sink.mjs')}" ${sinkPort}`;
+    app.notifications = { sink: sinkUrl, note: 'Durable lifecycle notifications go to a local sink answering 200 at once: never a dead address (each orchestration waits ~100 s) nor the DEV topic (its subscribers)' };
+  }
+  // `env` takes names a shell assignment cannot (dots), in bash and Git Bash alike. TEST_PR_DIR on every
+  // command, so local.mjs writes the logs where the event spec reads them.
+  const localMjs = `env "TEST_PR_DIR=${testPr}" node "${path.join(bin, 'local.mjs')}"`;
+  const envLine = Object.keys(env).length ? `env ${Object.entries(env).map(([k, v]) => `"${k}=${v}"`).join(' ')}` : '';
+  app.start = {
+    func: func.path ?? null, funcVersion: func.version ?? null, ...(func.error ? { funcError: func.error } : {}),
+    testPrDir: testPr, // export it when running the specs too
+    env,
+    // Launched in parallel; the app last, with the environment above (bash syntax).
+    commands: [
+      `${localMjs} start azurite --ready "Azurite Table service is successfully listening" -- npx --yes azurite --silent --location "${azuriteDir}" --skipApiVersionCheck`,
+      ...(sink ? [`${localMjs} start notifications --url ${app.notifications.sink.replace('/api/events', '/')} -- ${sink}`] : []),
+      `${envLine ? `${envLine} ` : ''}${localMjs} start ${name} --cwd "${dir}" --ready "Host lock lease acquired" --timeout 300 -- "${func.path ?? 'func'}" start${port ? ` --port ${port}` : ''}`,
+    ],
+  };
   result.apps.push(app);
 }
 

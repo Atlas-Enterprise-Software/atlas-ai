@@ -84,7 +84,7 @@ Write a spec by hand only for what the data cannot say (a create-then-read with 
 - from the repo: every function and its trigger, the queue or topic it reads (constants and `%settings%` resolved), the connection from `local.settings.json` (shown only when it is an emulator), the port from `Properties/launchSettings.json` (`--port`) or `Host.LocalHttpPort`, whether the app is Durable;
 - with `--dev`: the deployed app's URL and its App Insights component, from Azure Resource Graph.
 
-It prints a ready `events` block per function. Locally, start the app on the port it found and name the log after the `local.mjs start` name:
+It prints a ready `events` block per function, and `start.commands` for a local run: Azurite, the Durable notification sink and the app with Core Tools recent enough for its .NET version and its storage on Azurite. Launch them as given; the `log` of the `events` block already matches the app's `local.mjs start` name:
 
 ```json
 "events": { "function": "<Function>", "send": { "queue": "<from func-profile>", "connection": "<from func-profile>" },

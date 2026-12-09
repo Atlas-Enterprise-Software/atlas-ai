@@ -77,10 +77,12 @@ fs.mkdirSync(path.join(testPr, 'logs'), { recursive: true });
 fs.mkdirSync(registry, { recursive: true });
 const log = path.join(testPr, 'logs', `${name}.log`);
 fs.writeFileSync(log, '');
-// The shell writes the log itself, and resolves .cmd launchers (func, npx, azurite).
-const line = `${command.join(' ')} > "${log}" 2>&1`;
+// The shell writes the log itself, and resolves .cmd launchers (func, npx, azurite). The caller's shell
+// has already removed its quotes: an argument with a space (C:\Program Files\…) is quoted again here.
+const commandLine = command.map((a) => (/\s/.test(a) && !/^".*"$/.test(a) ? `"${a}"` : a)).join(' ');
+const line = `${commandLine} > "${log}" 2>&1`;
 const pid = isWindows ? startOnWindows(line, cwd) : startOnUnix(line, cwd);
-fs.writeFileSync(entryFile(name), JSON.stringify({ pid, cwd, command: command.join(' '), log, startedAt: new Date().toISOString() }, null, 2));
+fs.writeFileSync(entryFile(name), JSON.stringify({ pid, cwd, command: commandLine, log, startedAt: new Date().toISOString() }, null, 2));
 
 /**
  * Windows: a hidden window of its own, through Start-Process. A child spawned detached by Node has
@@ -90,7 +92,8 @@ fs.writeFileSync(entryFile(name), JSON.stringify({ pid, cwd, command: command.jo
 function startOnWindows(commandLine, dir) {
   const script = [
     `$line = @'\n${commandLine}\n'@`,
-    `$p = Start-Process -FilePath cmd.exe -ArgumentList '/d', '/c', $line -WorkingDirectory '${dir.replace(/'/g, "''")}' -WindowStyle Hidden -PassThru`,
+    // /s and an outer pair of quotes: cmd strips exactly that pair, so a quoted executable (C:\Program Files\…) survives.
+    `$p = Start-Process -FilePath cmd.exe -ArgumentList '/d', '/s', '/c', ('"' + $line + '"') -WorkingDirectory '${dir.replace(/'/g, "''")}' -WindowStyle Hidden -PassThru`,
     '$p.Id',
   ].join('\n');
   const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { encoding: 'utf8', windowsHide: true });
