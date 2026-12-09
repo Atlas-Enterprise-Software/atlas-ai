@@ -114,7 +114,7 @@ Rules that keep it there:
 - **Parallel when nothing can collide.** Reads, rejected requests and cases that only touch data they create themselves run several at once (`@parallel`, `TEST_PR_WORKERS=4`); updates of shared records, competing creates and event-driven cases run one by one. When in doubt, serial ([recording.md](references/recording.md), *Record*).
 - **Nothing on the user's screen.** Browsers headless, processes in hidden windows; the only window a run opens is the `login` project's, when a UI needs a session the profile does not have.
 - **One recording.** Explore only when a UI control cannot be found from its source; APIs need no exploring.
-- **Readable videos.** Marks stay on screen `TEST_PR_HOLD_MS` (1.2 s) so a reviewer can read what was clicked or checked; Swagger UI and the live panels use large fonts, and the answer is scrolled into view after Execute. Keep it: a video nobody can read is no evidence.
+- **Readable videos.** Marks stay on screen `TEST_PR_HOLD_MS` (default 2000 ms; `0` turns it off) so a reviewer can read what was clicked or checked, only in recorded videos (`explore` does not wait); Swagger UI and the live panels use large fonts, and the answer is scrolled into view after Execute. Keep it: a video nobody can read is no evidence.
 - **Reuse.** The cached profile gives the run command, port, docs path, required headers, the test data that worked and its notes. Trust it after the quick check in [topology-discovery.md](references/topology-discovery.md), section 6.
 
 ## Safety rules

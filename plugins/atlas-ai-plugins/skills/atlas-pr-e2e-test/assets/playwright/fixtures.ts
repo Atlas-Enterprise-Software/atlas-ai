@@ -19,9 +19,10 @@ import path from 'node:path';
 // - Results land in $TEST_PR_DIR/results/<case>.json for bin/build-evidence.mjs.
 
 const testPrDir = path.resolve(process.env.TEST_PR_DIR ?? '..');
-/** How long a mark (the arrow on the control clicked, the box on what a check reads) stays in the
- *  video, so a reviewer can read it without pausing. TEST_PR_HOLD_MS=0 for runs nobody watches. */
-const HOLD_MS = Number(process.env.TEST_PR_HOLD_MS ?? 1200);
+/** How long, in ms, a mark (the arrow on the control clicked, the box on what a check reads) stays
+ *  in the video, so a reviewer can read it without pausing: TEST_PR_HOLD_MS, default 2000. Only a
+ *  page that records a video waits (record, not explore); TEST_PR_HOLD_MS=0 turns it off. */
+const HOLD_MS = Number(process.env.TEST_PR_HOLD_MS ?? 2000);
 const profileRoot = path.join(os.homedir(), '.atlas', 'test-pr');
 /**
  * Cookies the `login` project saved after a sign-in, one file per host. Session cookies (no expiry)
@@ -207,7 +208,7 @@ export class Evidence {
     await drawMarks(this.page, boxes, MARK_COLOR, MARK_ICONS[tone]);
     try {
       const result = await capture();
-      if (boxes.length && HOLD_MS > 0) await this.page.waitForTimeout(HOLD_MS);
+      if (boxes.length && HOLD_MS > 0 && this.page.video()) await this.page.waitForTimeout(HOLD_MS);
       return result;
     } finally {
       await clearMarks(this.page);
